@@ -226,8 +226,21 @@ has no zoneinfo DB, so an `America/Toronto`-style name won't work):
 | London | `GMT0BST,M3.5.0/1,M10.5.0` |
 | UTC (no DST) | `UTC0` |
 
-Save → reboots and connects. Settings persist in NVS. To clear WiFi + credentials, use **RESET** (hold 3s) in
-the Settings overlay, or the web `/config` page. (There is intentionally no global hold-to-wipe gesture.)
+Save → reboots and connects. Settings persist in NVS. On later visits to the setup page the token / key fields
+are **blank** (the AP is open, so stored secrets are never served back); leave a field blank to keep its current
+value. Remove a credential on the web `/config` page.
+
+### Changing WiFi network
+
+- **Old network gone** (moved, new router or password): just power the device up. It can't join the saved network,
+  so it opens the **`CYD-Claudemon`** setup AP by itself; pick the new network and save, leaving the token fields
+  blank. The AP stays up 5 minutes, then the device reboots and tries again.
+- **Old network still reachable**: use **CHANGE WIFI** (hold 3s) in the Settings overlay, or **Forget network &
+  reboot** on `claudemon.local/config`. Either forgets only the saved network and reboots into the setup AP;
+  credentials, timezone and settings are kept.
+
+To wipe everything (WiFi + credentials + settings + log), use **RESET** (hold 3s) in the Settings overlay. (There
+is intentionally no global hold-to-wipe gesture.)
 
 ---
 
@@ -258,6 +271,7 @@ Also editable from a browser at **`claudemon.local/settings`**.
 | AUTO-CYCLE * | drag | 0 (off) – 250 s |
 | ORIENTATION | tap | NORMAL (rot 1) / FLIPPED (rot 3) |
 | SHOW CLOCK / SYSTEM | tap | Toggle those pages |
+| CHANGE WIFI | hold 3s | Forget the saved network, reboot into the setup AP (creds kept) |
 | RESET | hold 3s | Wipe WiFi + creds |
 | SAVE | tap | Persist |
 
@@ -322,7 +336,8 @@ silently showing stale data. Token refresh runs on-device using the refresh toke
 ## Security notes
 
 - The **Admin key** lives in device NVS and is entered over an **open** setup AP. Prefer a **read-only/usage-scoped**
-  admin key. Treat the device as holding a sensitive credential.
+  admin key. Treat the device as holding a sensitive credential. Stored tokens and the key are never pre-filled into
+  the setup AP's form (or the `/config` page), but anything you *type* into the setup AP crosses an open network.
 - TLS uses `setInsecure()` (no cert pinning) — same as the upstream OTA path. Fine for a hobby monitor; pin the
   root CA if you care.
 - The subscription OAuth path is undocumented and uses a public client id — see [`src/config.h`](src/config.h).

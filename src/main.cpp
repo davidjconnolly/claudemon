@@ -201,6 +201,20 @@ void factoryReset() {
   ESP.restart();
 }
 
+// Forget only the saved WiFi network and reboot: autoConnect then finds nothing
+// to join and opens the CYD-Claudemon setup AP. Credentials, timezone, settings
+// and the log are kept (they live in our NVS namespace / LittleFS, which
+// resetSettings() doesn't touch). Simulator builds have no saved network.
+void wifiReset() {
+#ifndef FAKE_DATA
+  applog::add("wifi: saved network cleared - starting setup AP");
+#endif
+#if !defined(FAKE_DATA) && !defined(WOKWI)
+  WiFiManager wm; wm.resetSettings();
+#endif
+  ESP.restart();
+}
+
 // --- Boot splash ---
 void bootSplash(const char* line) {
   tft.fillScreen(COL_BG);
@@ -296,9 +310,17 @@ void setup() {
 #else
   bootSplash("connect to AP: CYD-Claudemon");
   WiFiManager wm;
-  WiFiManagerParameter pAt("oauth_at", "Subscription OAuth access token", oauthToken.c_str(), 1600);
-  WiFiManagerParameter pRt("oauth_rt", "Subscription OAuth refresh token", oauthRefresh.c_str(), 600);
-  WiFiManagerParameter pAk("admin_key", "Admin API key (sk-ant-admin01...)", adminKey.c_str(), 220);
+  // Secret fields start EMPTY: the setup AP is open, so pre-filling them with the
+  // stored values would serve the tokens and the Admin key to anyone who joins it.
+  // A blank field keeps the current value (same rule as the web /config page);
+  // removing a credential is done on /config.
+  bool haveAt = !oauthToken.isEmpty(), haveRt = !oauthRefresh.isEmpty(), haveAk = !adminKey.isEmpty();
+  WiFiManagerParameter pAt("oauth_at", haveAt ? "Subscription OAuth access token (set; blank keeps it)"
+                                              : "Subscription OAuth access token", "", 1600);
+  WiFiManagerParameter pRt("oauth_rt", haveRt ? "Subscription OAuth refresh token (set; blank keeps it)"
+                                              : "Subscription OAuth refresh token", "", 600);
+  WiFiManagerParameter pAk("admin_key", haveAk ? "Admin API key (set; blank keeps it)"
+                                               : "Admin API key (sk-ant-admin01...)", "", 220);
   // Timezone as a friendly dropdown (same list the web /config page uses) instead
   // of a raw POSIX text box. WiFiManager can't render a <select> for a param, so
   // this <select> is display-only; its onchange copies the chosen POSIX string
@@ -326,15 +348,14 @@ void setup() {
     bootSplash("WiFi failed - restarting");
     delay(3000); ESP.restart();
   }
-  // Persist any updated values.
-  oauthToken   = pAt.getValue();
-  oauthRefresh = pRt.getValue();
-  adminKey     = pAk.getValue();
-  String newTz = pTz.getValue(); if (newTz.length()) tz = newTz;
+  // Persist what was entered; a blank field keeps the stored value. (Without a
+  // portal run the params are blank too, so nothing is rewritten.)
+  String v;
   prefs.begin(NVS_NS, false);
-  prefs.putString("oauth_at", oauthToken);
-  prefs.putString("oauth_rt", oauthRefresh);
-  prefs.putString("admin_key", adminKey);
+  v = pAt.getValue(); v.trim(); if (v.length()) { oauthToken   = v; prefs.putString("oauth_at", v); }
+  v = pRt.getValue(); v.trim(); if (v.length()) { oauthRefresh = v; prefs.putString("oauth_rt", v); }
+  v = pAk.getValue(); v.trim(); if (v.length()) { adminKey     = v; prefs.putString("admin_key", v); }
+  String newTz = pTz.getValue(); if (newTz.length()) tz = newTz;
   prefs.putString("tz", tz);
   prefs.end();
   g_data.subEnabled   = !oauthToken.isEmpty();
@@ -400,12 +421,14 @@ void handleTouch() {
   unsigned long t0 = millis();
 
   if (g_settingsOpen) {
-    // Settings overlay: hold-drag sliders + guarded RESET; tap a row to toggle;
+    // Settings overlay: hold-drag sliders + guarded CHANGE WIFI / RESET; tap a row to toggle;
     // tap the top-right X to close. (No global hold-to-wipe anywhere.)
     while (tpPoint(sx, sy)) {
       lastX = sx; lastY = sy;
       settings_ui::handleHoldTick(tft, sy, sx, millis() - t0);
-      if (settings_ui::consumeResetIfTriggered()) factoryReset();
+      int held = settings_ui::consumeHoldIfTriggered();
+      if (held == settings_ui::ROW_WIFI)  wifiReset();
+      if (held == settings_ui::ROW_RESET) factoryReset();
       delay(20);
     }
     unsigned long elapsed = millis() - t0;
