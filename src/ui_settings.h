@@ -18,8 +18,10 @@ namespace settings_ui {
 
 static bool          needsFullRedraw  = true;
 static bool          rowsDirty        = true;
+// Guarded hold-3s actions (CHANGE WIFI, RESET): which row is being held, if any.
 static unsigned long resetHoldStartMs = 0;
 static bool          resetActive      = false;
+static int           resetRow         = -1;
 static int           resetFilledPx    = 0;
 static bool          dirty            = false;
 
@@ -32,12 +34,13 @@ static constexpr int ROW_H       = 15;
 static constexpr int LABEL_X     = 10;
 static constexpr int VALUE_X     = SCREEN_W - 10;
 static constexpr int RULE_INDENT = 6;
-static constexpr int NUM_ROWS    = 11;
+static constexpr int NUM_ROWS    = 12;
 static constexpr int ROW_PG_CLK  = 6;   // show CLOCK
 static constexpr int ROW_PG_SYS  = 7;   // show SYSTEM
 static constexpr int ROW_LOGS    = 8;   // open the log viewer
-static constexpr int ROW_RESET   = 9;
-static constexpr int ROW_SAVE    = 10;
+static constexpr int ROW_WIFI    = 9;   // forget the saved network only
+static constexpr int ROW_RESET   = 10;  // wipe WiFi + creds + settings
+static constexpr int ROW_SAVE    = 11;
 
 inline bool pgOn(int pageId)        { return pPageMask & (1 << pageId); }
 inline void pgToggle(int pageId)    { pPageMask ^= (1 << pageId); }
@@ -50,6 +53,19 @@ inline int rowFromY(int y) {
   return (i >= NUM_ROWS) ? -1 : i;
 }
 inline bool isSlider(int r) { return r == 0 || r == 1 || r == 2 || r == 4; }
+inline bool isHoldAction(int r) { return r == ROW_WIFI || r == ROW_RESET; }
+inline const char* holdLabel(int r) { return r == ROW_WIFI ? "CHANGE WIFI" : "RESET"; }
+
+// Progress fill for the held action row (label stays readable over the bar).
+inline void drawHoldBar() {
+  int y = rowY(resetRow);
+  tft.fillRect(0, y, FULLW, ROW_H - 1, COL_BG);
+  tft.fillRect(0, y, resetFilledPx, ROW_H - 1, COL_WARN);
+  tft.setTextSize(1); tft.setTextColor(COL_TEXT, COL_BG); tft.setTextDatum(TL_DATUM);
+  tft.drawString(holdLabel(resetRow), LABEL_X, y + 5, 1);
+  tft.setTextDatum(TR_DATUM); tft.drawString("hold...", VALUE_X, y + 5, 1);
+  tft.setTextDatum(TL_DATUM);
+}
 
 inline String briLabel()   { return String(pBri) + "%"; }
 inline const char* qhmLabel(){ return pQhMode == 0 ? "OFF" : pQhMode == 1 ? "DIM" : "SLEEP"; }
@@ -181,7 +197,7 @@ inline void handleTap(TFT_eSPI&, int ty, int tx) {
 #endif
   int r = rowFromY(ty);
   if (r < 0) return;
-  if (r != ROW_RESET) { resetActive = false; resetFilledPx = 0; }
+  if (!isHoldAction(r)) { resetActive = false; resetRow = -1; resetFilledPx = 0; }
   switch (r) {
     case 3: pQhMode = (pQhMode + 1) % 3; dirty = true; flashRow(3, "QUIET MODE", qhmLabel()); break;
     case 5: pRot = (pRot == ROT_LANDSCAPE) ? ROT_LANDSCAPE_F : ROT_LANDSCAPE; dirty = true; flashRow(5, "ORIENTATION", orientLabel()); break;
@@ -191,7 +207,7 @@ inline void handleTap(TFT_eSPI&, int ty, int tx) {
     case ROW_LOGS: openLogView(); break;
 #endif
     case ROW_SAVE: if (dirty) { flashRow(ROW_SAVE, "SAVE", "SAVED!"); save(); } break;
-    default: break;  // sliders + reset are hold-driven
+    default: break;  // sliders + CHANGE WIFI / RESET are hold-driven
   }
   needsFullRedraw = true; rowsDirty = true;
 }
@@ -213,16 +229,7 @@ inline void handleHoldTick(TFT_eSPI&, int ty, int tx, unsigned long elapsed) {
   if (resetActive) {
     unsigned long held = millis() - resetHoldStartMs; if (held > RESET_HOLD_MS) held = RESET_HOLD_MS;
     int filled = (int)((held * FULLW) / RESET_HOLD_MS);
-    if (filled != resetFilledPx) {
-      resetFilledPx = filled;
-      int y = rowY(ROW_RESET);
-      tft.fillRect(0, y, FULLW, ROW_H - 1, COL_BG);
-      tft.fillRect(0, y, resetFilledPx, ROW_H - 1, COL_WARN);
-      tft.setTextSize(1); tft.setTextColor(COL_TEXT, COL_BG); tft.setTextDatum(TL_DATUM);
-      tft.drawString("RESET", LABEL_X, y + 5, 1);
-      tft.setTextDatum(TR_DATUM); tft.drawString("hold...", VALUE_X, y + 5, 1);
-      tft.setTextDatum(TL_DATUM);
-    }
+    if (filled != resetFilledPx) { resetFilledPx = filled; drawHoldBar(); }
     return;
   }
   int r = rowFromY(ty);
@@ -231,22 +238,25 @@ inline void handleHoldTick(TFT_eSPI&, int ty, int tx, unsigned long elapsed) {
     else if (!sliderEngaged && millis() - sliderHoldStart >= SLIDER_HOLD_MS) {
       sliderEngaged = true; sliderStartX = tx; sliderLastVal = sliderVal(r); drawSliderBar(r);
     }
-  } else if (r == ROW_RESET) {
-    resetActive = true; resetHoldStartMs = millis() - elapsed; sliderRow = -1;
+  } else if (isHoldAction(r)) {
+    resetActive = true; resetRow = r; resetHoldStartMs = millis() - elapsed; sliderRow = -1;
   } else sliderRow = -1;
 }
 
-inline bool consumeResetIfTriggered() {
-  if (resetActive && millis() - resetHoldStartMs >= RESET_HOLD_MS) { resetActive = false; resetFilledPx = 0; return true; }
-  return false;
+// Returns the row whose 3 s hold just completed (ROW_WIFI / ROW_RESET), else -1.
+inline int consumeHoldIfTriggered() {
+  if (resetActive && millis() - resetHoldStartMs >= RESET_HOLD_MS) {
+    int r = resetRow; resetActive = false; resetRow = -1; resetFilledPx = 0; return r;
+  }
+  return -1;
 }
 
 inline void cancelHold() {
-  if (resetActive || sliderRow >= 0) { resetActive = false; resetFilledPx = 0; sliderRow = -1; sliderEngaged = false; needsFullRedraw = true; rowsDirty = true; }
+  if (resetActive || sliderRow >= 0) { resetActive = false; resetRow = -1; resetFilledPx = 0; sliderRow = -1; sliderEngaged = false; needsFullRedraw = true; rowsDirty = true; }
 }
 
 inline void enter() {
-  needsFullRedraw = rowsDirty = true; resetActive = false; resetFilledPx = 0; dirty = false;
+  needsFullRedraw = rowsDirty = true; resetActive = false; resetRow = -1; resetFilledPx = 0; dirty = false;
   pBri = display_pm::briPct; pQhStart = display_pm::qhStart; pQhEnd = display_pm::qhEnd;
   pQhMode = display_pm::qhMode; pCyc = display_pm::cycSec;
   pRot = displayRotation;
@@ -254,7 +264,7 @@ inline void enter() {
 }
 
 inline void exit() {
-  resetActive = false; sliderRow = -1; sliderEngaged = false;
+  resetActive = false; resetRow = -1; sliderRow = -1; sliderEngaged = false;
 #ifndef FAKE_DATA
   logView = false;
 #endif
@@ -305,11 +315,9 @@ inline void render(TFT_eSPI&, bool full) {
     drawRow(ROW_PG_CLK, "SHOW CLOCK",   onOff(pgOn(PAGE_CLOCK)),  false);
     drawRow(ROW_PG_SYS, "SHOW SYSTEM",  onOff(pgOn(PAGE_SYSTEM)), false);
     drawRow(ROW_LOGS,   "VIEW LOGS",    ">",                      false);
-    if (resetActive) {
-      int y = rowY(ROW_RESET);
-      tft.fillRect(0, y, FULLW, ROW_H - 1, COL_BG);
-      tft.fillRect(0, y, resetFilledPx, ROW_H - 1, COL_WARN);
-    } else drawRow(ROW_RESET, "RESET", "hold 3s", false);
+    drawRow(ROW_WIFI,  "CHANGE WIFI", "hold 3s", false);
+    drawRow(ROW_RESET, "RESET",       "hold 3s", false);
+    if (resetActive) drawHoldBar();
     int sy = rowY(ROW_SAVE);
     tft.fillRect(0, sy, FULLW, ROW_H - 1, dirty ? COL_ACCENT : COL_BG);
     tft.setTextSize(1); tft.setTextColor(dirty ? COL_BG : COL_DIM, dirty ? COL_ACCENT : COL_BG);

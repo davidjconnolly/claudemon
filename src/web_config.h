@@ -31,6 +31,7 @@
 // Defined in main.cpp (they drive the TFT/touch globals that live there).
 bool otaFetchLatest(String& tag, String& url);
 void gotoPage(int delta);             // change the page shown on the device/sim
+void wifiReset();                     // forget the saved network, reboot into the setup AP
 extern volatile bool g_otaWebRequest;
 extern volatile bool g_otaInstallReq; // set true to flash the update the last check found
 extern volatile bool g_otaChecking;   // true while a web-initiated OTA check runs
@@ -292,6 +293,14 @@ inline String configHtml() {
 
   h += "<label>Weekly budget USD (0 = off)</label><input name=budget value='" + String(budgetWeeklyUsd, 2) + "'>";
   h += "<p><button type=submit>Save &amp; reboot</button> &nbsp; <a href=/>cancel</a></p></form>";
+#ifndef WOKWI   // the simulator joins a fixed AP; there's no saved network to change
+  h += "<h2>Change WiFi network</h2><form method=POST action=/wifireset>"
+       "<p class=muted>Forgets the saved network (currently <b>" + esc(WiFi.SSID()) + "</b>) and reboots into "
+       "the <b>CYD-Claudemon</b> setup hotspot. Join it from your phone and pick the new network. "
+       "Credentials, timezone and settings are kept; leave the token fields there blank.</p>"
+       "<label class=rm><input type=checkbox name=confirm required>I'm near the device and ready to join its hotspot</label>"
+       "<p><button type=submit>Forget network &amp; reboot</button></p></form>";
+#endif
   return h;
 }
 
@@ -489,6 +498,21 @@ inline void handleSave() {
   ESP.restart();
 }
 
+#ifndef WOKWI
+inline void handleWifiReset() {
+  if (!server.hasArg("confirm")) { server.sendHeader("Location", "/config"); server.send(303, "text/plain", ""); return; }
+  String h = head("Change WiFi");
+  h += "<h1>Forgetting network — rebooting…</h1>"
+       "<p>The device is starting its setup hotspot <b>CYD-Claudemon</b>. Join it from your phone; the setup page "
+       "opens by itself (or browse <code>192.168.4.1</code>). Pick the new network and save. "
+       "<b>Leave the token fields blank</b> to keep the current credentials.</p>"
+       "<p class=muted>The hotspot stays up for 5 minutes; if nothing is saved the device reboots and opens it again.</p>";
+  server.send(200, "text/html; charset=utf-8", h);
+  delay(800);
+  wifiReset();
+}
+#endif
+
 // "Check for update": only checks GitHub — it never installs. If a newer release
 // is found, the status page swaps its button to "Update now" (-> /install).
 inline void handleUpdate() {
@@ -526,6 +550,9 @@ inline void begin() {
   server.on("/settings", handleSettings);
   server.on("/savesettings", HTTP_POST, handleSaveSettings);
   server.on("/save", HTTP_POST, handleSave);
+#ifndef WOKWI
+  server.on("/wifireset", HTTP_POST, handleWifiReset);
+#endif
   server.on("/update", handleUpdate);
   server.on("/install", handleInstall);
   server.on("/otastatus", handleOtaStatus);
