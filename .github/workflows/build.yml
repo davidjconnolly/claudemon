@@ -11,8 +11,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with: { python-version: '3.x' }
       - name: Install PlatformIO
         run: pip install --upgrade platformio
@@ -22,7 +22,7 @@ jobs:
           pio run -e emulator
       - name: Stage OTA asset
         run: cp .pio/build/cyd/firmware.bin claudemon-firmware.bin
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: firmware
           path: |
@@ -53,7 +53,7 @@ jobs:
     # get one release covering several of them rather than one release each.
     concurrency: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }   # need the tag history to compute the next version
 
       # Decided first, before the toolchain is installed: this only needs git,
@@ -78,7 +78,7 @@ jobs:
             echo "::notice::'[skip release]' in subject — landing without a release: $SUBJECT"
           fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: steps.skip.outputs.skip != 'true'
         with: { python-version: '3.x' }
       - run: pip install --upgrade platformio
