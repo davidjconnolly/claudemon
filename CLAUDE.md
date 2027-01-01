@@ -5,7 +5,9 @@ shows Claude Code usage. Built with PlatformIO; see README.md for setup, pages
 and security notes.
 
 - Branch + PR always, never push to `main`. The `protect-main` ruleset requires
-  a PR, the `build` check and one approving review. Only Dave merges.
+  a PR, the `build` check and one approving review. Only Dave merges, except
+  Dependabot's updates of the workflow steps, which merge themselves
+  (`.github/workflows/dependabot-automerge.yml`).
 - PlatformIO environments: `cyd` (hardware), `emulator` and `wokwi`. The
   `FAKE_DATA` and `WOKWI` `#ifdef` guards select what each one builds, so a
   change can compile in one and break another.
