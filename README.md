@@ -290,7 +290,7 @@ without a merge? Run the **build** workflow manually from the Actions tab (`work
 Minor and major bumps are manual: push a `v0.3.0` tag yourself and auto-releases continue from there. Local builds
 aren't stamped and report version `dev`. Merges land one release each unless they arrive in a burst — release runs
 are serialized and GitHub keeps only one queued, so a rapid third merge cancels the second's run and the following
-release carries both merges' code.
+release carries both merges' code. Dependabot's updates of the workflow steps merge themselves and cut no release.
 
 ---
 
